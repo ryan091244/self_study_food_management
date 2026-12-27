@@ -1,5 +1,6 @@
 import os
-import base64
+import photos
+from werkzeug.exceptions import HTTPException
 import secrets
 import hashlib
 from datetime import date, datetime
@@ -11,7 +12,7 @@ from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import PyMongoError
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024
 uri = os.getenv("MONGODB_URI")
 db = MongoClient(uri, serverSelectionTimeoutMS=5000)["management"]["food"] if uri else None
 
@@ -55,7 +56,7 @@ app.register_error_handler(PyMongoError, unavailable)
 @app.after_request
 def headers(response):
     response.headers["Cache-Control"] = "private, no-store"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: https://drive.google.com https://*.googleusercontent.com; frame-ancestors 'none'; form-action 'self'"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: https://res.cloudinary.com https://drive.google.com https://*.googleusercontent.com; frame-ancestors 'none'; form-action 'self'"
     return response
 
 
@@ -87,19 +88,59 @@ def fields(data):
     return result
 
 
+@app.errorhandler(HTTPException)
+def http_error(error):
+    message = "上傳請求超過 12 MiB。" if error.code == 413 else error.description
+    if request.path.startswith("/api/"):
+        return {"error": message}, error.code
+    return render_template("pantry.html", error=message), error.code
+
+
+def cleanup(row):
+    for old in row.get("pending_photos", []):
+        photos.destroy(old)
+        db.update_one({"_id": row["_id"]}, {"$pull": {"pending_photos": old}})
+
+
 def save(data, item_id=None, photo=None):
     values = fields(data)
+    previous = get_item(item_id) if item_id else {}
     if photo:
-        raw = photo.read()
-        mime = next((m for sig, m in [(b"\xff\xd8\xff", "jpeg"), (b"\x89PNG\r\n\x1a\n", "png")] if raw.startswith(sig)), None)
-        if not mime:
-            abort(400, "請上傳 JPEG 或 PNG")
-        values["img_link"] = f"data:image/{mime};base64," + base64.b64encode(raw).decode()
-    if item_id:
-        return db.find_one_and_update(identity(item_id), {"$set": values}, return_document=ReturnDocument.AFTER) or abort(404)
-    values["upload_date"] = today().isoformat()
-    db.insert_one(values)
-    return values
+        values.update(photos.upload(photo.stream))
+    try:
+        if not item_id:
+            values["upload_date"] = today().isoformat()
+            db.insert_one(values)
+            return values
+        change = {"$set": values}
+        query = identity(item_id)
+        if photo:
+            old = previous.get("cloudinary_id")
+            query["cloudinary_id"] = old
+            if old:
+                change["$addToSet"] = {"pending_photos": old}
+        row = db.find_one_and_update(query, change, return_document=ReturnDocument.AFTER)
+    except PyMongoError:
+        # A lost response may still mean the database committed the new photo.
+        if photo and not db.find_one({"cloudinary_id": values["cloudinary_id"]}):
+            photos.destroy(values["cloudinary_id"])
+        raise
+    if not row:
+        if photo:
+            photos.destroy(values["cloudinary_id"])
+        abort(409, "紀錄已變更，請重新整理。")
+    cleanup(row)
+    return row
+
+
+def delete_food(item_id):
+    row = get_item(item_id)
+    cleanup(row)
+    photo_id = row.get("cloudinary_id")
+    if photo_id:
+        photos.destroy(photo_id)
+    if not db.delete_one({**identity(item_id), "cloudinary_id": photo_id}).deleted_count:
+        abort(409, "圖片已變更，請重新整理後確認。")
 
 
 def today():
@@ -140,7 +181,7 @@ def submit(item_id=None):
 
 @app.post("/delete/<item_id>")
 def remove(item_id):
-    db.delete_one(identity(item_id))
+    delete_food(item_id)
     return redirect("/")
 
 
@@ -171,6 +212,5 @@ def replace(item_id):
 def delete(item_id):
     if not isinstance(request.json, dict) or request.json.get("confirm") is not True:
         abort(400)
-    if not db.delete_one(identity(item_id)).deleted_count:
-        abort(404)
+    delete_food(item_id)
     return {"deleted": item_id}

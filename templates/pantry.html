@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/pantry.css">
 <header><a href="/">🌱 食光庫</a><small>MY PANTRY</small></header>
 <main>
-{% if error %}<section><h1>等待資料庫連線</h1>{{error}}</section>
+{% if error %}<section><h1>請確認設定或輸入內容</h1>{{error}} <a href="/">返回首頁</a></section>
 {% elif editing %}
 <form method="post" enctype="multipart/form-data" action="{{ '/update/' ~ item._id if item else '/upload' }}">
 <a href="/">← 返回庫存</a>
@@ -15,10 +15,10 @@
 <label>數量與單位<input name="amount" required maxlength="40" value="{{item.amount}}" placeholder="例如：2 盒"></label>
 <label>有效日期<input type="date" required name="exp_date" value="{{item.exp_date}}"></label>
 <label>備註<textarea name="remarks" maxlength="500">{{item.remarks}}</textarea></label>
-<label>照片（選填，JPG 或 PNG，建議小於 2 MB）<input type="file" name="food_img" accept="image/jpeg,image/png"></label>
+<label>照片（選填，JPG、PNG 或 WebP，小於 12 MB，自動壓縮）<input type="file" name="food_img" accept="image/jpeg,image/png,image/webp"></label>
 <button>儲存食物</button></form>
 {% if item %}<details><summary>刪除食物</summary>
-<form action="/delete/{{item._id}}" method="post">確定從庫存移除「{{item.name}}」？<button>確認刪除</button></form></details>{% endif %}
+<form action="/delete/{{item._id}}" method="post">Cloudinary 照片也會一併刪除。確定從庫存移除「{{item.name}}」？<button>確認刪除</button></form></details>{% endif %}
 {% else %}
 <section><div><small>INVENTORY</small><h1>我的食物庫</h1>依有效日期排序，先看看最近到期的食物。</div><a class="btn" href="/upload">＋ 新增食物</a></section>
 <div class="grid">
