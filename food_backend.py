@@ -142,3 +142,35 @@ def submit(item_id=None):
 def remove(item_id):
     db.delete_one(identity(item_id))
     return redirect("/")
+
+
+def public_item(row):
+    return {"id": str(row["_id"]), **{k: row.get(k, "") for k in ("name", "amount", "exp_date", "remarks")}}
+
+
+@app.get("/api/food")
+def listing():
+    page = request.args.get("page", 0, type=int)
+    if not 0 <= page <= 100000:
+        abort(400)
+    rows = page_items(page, {"img_link": 0})
+    return {"items": [public_item(r) for r in rows[:8]], "more": len(rows) > 8}
+
+
+@app.post("/api/food")
+def create():
+    return public_item(save(request.json)), 201
+
+
+@app.put("/api/food/<item_id>")
+def replace(item_id):
+    return public_item(save(request.json, item_id))
+
+
+@app.delete("/api/food/<item_id>")
+def delete(item_id):
+    if not isinstance(request.json, dict) or request.json.get("confirm") is not True:
+        abort(400)
+    if not db.delete_one(identity(item_id)).deleted_count:
+        abort(404)
+    return {"deleted": item_id}
