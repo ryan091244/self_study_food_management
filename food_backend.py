@@ -62,7 +62,8 @@ def headers(response):
     response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: https://res.cloudinary.com https://drive.google.com https://*.googleusercontent.com; frame-ancestors 'none'; form-action 'self'"
     if request.endpoint == "remote.authorize":
         response.headers["Content-Security-Policy"] += " https://oauth-redirect.googleusercontent.com https://oauth-redirect-sandbox.googleusercontent.com https://oauth-redirect-test.googleusercontent.com"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # Keep the Origin header on same-site form POSTs, but suppress it on redirects.
+        response.headers["Referrer-Policy"] = "no-referrer" if 300 <= response.status_code < 400 else "same-origin"
     return response
 
 

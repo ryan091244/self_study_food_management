@@ -30,10 +30,19 @@ class RemoteTest(unittest.TestCase):
         params = dict(client_id=auth[0],response_type="code",redirect_uri=redirect,state="test",
                       code_challenge=challenge,code_challenge_method="S256",resource=RESOURCE,scope="mcp")
         url = "/oauth/authorize?"+urlencode(params)
-        self.assertEqual(c.get(url).status_code,200)
+        page = c.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.headers["Referrer-Policy"], "same-origin")
+        self.assertNotIn('name="referrer"', page.text)
+        for origin in ("null", "https://example.org"):
+            self.assertEqual(c.post(url, data={"password": "demo"}, headers={"Origin": origin}).status_code, 403)
+        retry = c.post(url, data={"password": "wrong"}, headers={"Origin": BASE})
+        self.assertEqual(retry.status_code, 401)
+        self.assertEqual(retry.headers["Referrer-Policy"], "same-origin")
         self.assertEqual(c.post(url,data={"password":"demo"}).status_code,403)
         result = c.post(url,data={"password":"demo"},headers={"Origin":BASE})
         self.assertEqual(result.status_code,302)
+        self.assertEqual(result.headers["Referrer-Policy"], "no-referrer")
         code = parse_qs(urlsplit(result.location).query)["code"][0]
         data = dict(grant_type="authorization_code",redirect_uri=redirect,code=code,code_verifier=verifier)
         bad_result = c.post(url,data={"password":"demo"},headers={"Origin":BASE})
