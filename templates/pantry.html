@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>食光庫 · 食物管理</title>
+<link rel="stylesheet" href="/static/pantry.css">
+<header><a href="/">🌱 食光庫</a><small>MY PANTRY</small></header>
+<main>
+{% if error %}<section><h1>等待資料庫連線</h1>{{error}}</section>
+{% elif editing %}
+<form method="post" enctype="multipart/form-data" action="{{ '/update/' ~ item._id if item else '/upload' }}">
+<a href="/">← 返回庫存</a>
+<h1>{{'編輯' if item else '新增'}}食物</h1>
+<label>食物名稱<input name="name" required maxlength="80" value="{{item.name}}" placeholder="例如：小番茄"></label>
+<label>數量與單位<input name="amount" required maxlength="40" value="{{item.amount}}" placeholder="例如：2 盒"></label>
+<label>有效日期<input type="date" required name="exp_date" value="{{item.exp_date}}"></label>
+<label>備註<textarea name="remarks" maxlength="500">{{item.remarks}}</textarea></label>
+<label>照片（選填，JPG 或 PNG，建議小於 2 MB）<input type="file" name="food_img" accept="image/jpeg,image/png"></label>
+<button>儲存食物</button></form>
+{% if item %}<details><summary>刪除食物</summary>
+<form action="/delete/{{item._id}}" method="post">確定從庫存移除「{{item.name}}」？<button>確認刪除</button></form></details>{% endif %}
+{% else %}
+<section><div><small>INVENTORY</small><h1>我的食物庫</h1>依有效日期排序，先看看最近到期的食物。</div><a class="btn" href="/upload">＋ 新增食物</a></section>
+<div class="grid">
+{% for r in rows %}
+<article>
+{% if r.img_link %}<img src="{{r.img_link}}" alt="" loading="lazy">{% else %}<div class="pic">🥬</div>{% endif %}
+<div class="body">
+{% set d=r.days %}
+<span class="{{'late' if d!=none and d<0 else 'soon' if d!=none and d<=3 else ''}}">{{'日期待確認' if d==none else '已過期 ' ~ -d ~ ' 天' if d<0 else '今天到期' if d==0 else '還有 ' ~ d ~ ' 天'}}</span>
+<h2>{{r.name}}</h2>{{r.amount}} · {{r.exp_date}}
+<p>{{r.remarks}}</p><a href="/edit/{{r._id}}">編輯 →</a></div>
+</article>
+{% else %}<aside>庫存還是空的，按「新增食物」記錄第一筆。</aside>{% endfor %}
+</div>
+<nav>{% if page %}<a href="/management/{{page-1}}">← 上一頁</a>{% endif %} 第 {{page+1}} 頁 {% if more %}<a href="/management/{{page+1}}">下一頁 →</a>{% endif %}</nav>
+{% endif %}
+</main></html>

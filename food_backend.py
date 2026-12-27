@@ -1,6 +1,7 @@
 import os
 import base64
 import secrets
+import hashlib
 from datetime import date, datetime
 from urllib.parse import urlsplit
 
@@ -25,9 +26,9 @@ def protect():
     if request.endpoint in ("uptime", "static"):
         return
     auth = request.authorization
-    password = os.getenv("FOOD_PASSWORD", "")
+    password = os.getenv("FOOD_PASSWORD_SHA256", "")
     if not password or not auth or auth.type != "basic" or auth.username != "food" or not secrets.compare_digest(
-        (auth.password or "").encode(), password.encode()
+        hashlib.sha256((auth.password or "").encode()).hexdigest(), password
     ):
         return "請登入", 401, {"WWW-Authenticate": 'Basic realm="Pantry"'}
     if request.method != "GET" and request.method != "HEAD":
@@ -35,7 +36,7 @@ def protect():
         if request.path.startswith("/api/"):
             if not request.is_json or origin:
                 abort(403)
-        elif urlsplit(origin).netloc != request.host or urlsplit(origin).scheme != request.scheme:
+        elif urlsplit(origin).netloc != request.host or urlsplit(origin).scheme != ("https" if os.getenv("RENDER") else request.scheme):
             abort(403)
     if db is None:
         return unavailable()
