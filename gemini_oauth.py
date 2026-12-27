@@ -217,7 +217,12 @@ def authorize():
         if not secrets.compare_digest(digest(request.form.get("password", "")), os.environ["FOOD_PASSWORD_SHA256"]):
             return render_template("consent.html", callback=args["redirect_uri"], failed=True), 401
         headers, body, status = oauth.create_authorization_response(url, scopes=scopes, credentials=credentials)
-        return body or "", status, headers
+        # End the form submission on our own origin. Google's subsequent
+        # redirects are a separate navigation, outside CSP form-action.
+        target = headers.get("Location", "")
+        if status != 302 or not target.startswith(args["redirect_uri"] + "?"):
+            return {"error": "invalid_redirect_uri"}, 400
+        return render_template("return_google.html", target=target), 200, {"Referrer-Policy": "no-referrer"}
     except OAuth2Error:
         return {"error": "invalid_request"}, 400
 

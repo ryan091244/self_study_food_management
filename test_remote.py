@@ -1,4 +1,6 @@
 import base64
+import html
+import re
 import hashlib
 import os
 import unittest
@@ -41,12 +43,19 @@ class RemoteTest(unittest.TestCase):
         self.assertEqual(retry.headers["Referrer-Policy"], "same-origin")
         self.assertEqual(c.post(url,data={"password":"demo"}).status_code,403)
         result = c.post(url,data={"password":"demo"},headers={"Origin":BASE})
-        self.assertEqual(result.status_code,302)
+        self.assertEqual(result.status_code, 200)
+        def callback(page):
+            url = html.unescape(re.search(r'id="return-google" href="([^"]+)"', page.text)[1])
+            self.assertTrue(url.startswith(redirect + "?"))
+            self.assertEqual(parse_qs(urlsplit(url).query)["state"], ["test"])
+            return url
+        self.assertIn('src="/static/return-google.js"', result.text)
+        self.assertIn("no-store", result.headers["Cache-Control"])
         self.assertEqual(result.headers["Referrer-Policy"], "no-referrer")
-        code = parse_qs(urlsplit(result.location).query)["code"][0]
+        code = parse_qs(urlsplit(callback(result)).query)["code"][0]
         data = dict(grant_type="authorization_code",redirect_uri=redirect,code=code,code_verifier=verifier)
         bad_result = c.post(url,data={"password":"demo"},headers={"Origin":BASE})
-        bad_code = parse_qs(urlsplit(bad_result.location).query)["code"][0]
+        bad_code = parse_qs(urlsplit(callback(bad_result)).query)["code"][0]
         bad = dict(data, code=bad_code, code_verifier="b"*64)
         self.assertEqual(c.post("/oauth/token",data=bad,auth=auth).status_code,400)
         tokens = c.post("/oauth/token",data=data,auth=auth).json
