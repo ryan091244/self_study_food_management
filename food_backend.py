@@ -1,97 +1,143 @@
-from flask import Flask, redirect, url_for, render_template, request,flash
-import pymongo
-from googleapiclient.http import MediaIoBaseUpload
-from pymongo import MongoClient
-from bson.objectid import ObjectId
-from Google import Create_Service
-import io
-from datetime import date
-CLIENT_SECRET_FILE = "google_client_secret.json"
-API_NAME = "drive"
-API_VERSION = "v3"
-SCOPE = ["https://www.googleapis.com/auth/drive"]
-service = Create_Service(CLIENT_SECRET_FILE, API_NAME, API_VERSION, SCOPE)
-food_img_id = ""#這裡放我google drive用來存放圖片資料夾的id
-cluster = MongoClient("")#這裡填資料庫的connection string
-db = cluster["management"]
-food_db = db["food"]
-app = Flask(__name__)
-app.secret_key=""#這裡自己想一個https加密用的金鑰
-@app.route("/")
-def home():
-    return render_template("home.html")
-@app.route("/delete/<item_id>",methods=["POST"])
-def item_delete(item_id):
-    item = food_db.find_one({"_id":ObjectId(item_id)})
-    img_drive_id = item["img_google_id"]
-    service.files().delete(fileId=img_drive_id).execute()
-    food_db.delete_one({"_id":ObjectId(item_id)})
-    flash("刪除成功","info")
-    return redirect(url_for("home"))
-@app.route("/edit/<item_id>")
-def item_edit(item_id):
-    item = food_db.find_one({"_id":ObjectId(item_id)})
-    return render_template("item_edit.html",
-    item_id = item_id,
-    item_name=item["name"],
-    item_exp_date=item["exp_date"],
-    item_amount=item["amount"],
-    item_remarks=item["remarks"],
-    item_img_link=item["img_link"])
-@app.route("/management/<page>")
-def food_management(page):
-    p=int(page)
-    count = food_db.count_documents({})
-    if 8+8*p < count:
-        next = True
-    else:
-        next = False
-    if p > 0:
-        last = True
-    else:
-        last = False
-    return render_template("food_management.html", display_list=food_db.find().sort({"exp_date":1}).limit(8+8*p).skip(8*p), web_page = p,n=next,l=last)
-@app.route("/test")
-def test():
-    return render_template("test.html")
-@app.route("/update/<item_id>",methods = ["POST"])
-def update(item_id):
-    item_id = ObjectId(item_id)
-    food_db.update_one({"_id":item_id},{"$set":{"name":request.form["food_name"]}})
-    food_db.update_one({"_id":item_id},{"$set":{"exp_date":request.form["exp_date"]}})
-    food_db.update_one({"_id":item_id},{"$set":{"amount":request.form["food_amount"]}})
-    food_db.update_one({"_id":item_id},{"$set":{"remarks":request.form["food_remarks"]}})
-    flash("編輯成功","info")
-    return redirect(url_for("home"))
-@app.route("/upload",methods = ["POST","GET"])
-def food_upload():
-    if request.method == "POST" :  
-        food_info = {
-            "name" : request.form["food_name"],
-            "exp_date" : request.form["exp_date"],
-            "amount" : request.form["food_amount"],
-            "remarks" : request.form["food_remarks"],
-            "upload_date" : str(date.today())
-        }
-        food_object = food_db.insert_one(food_info)
-        storage_img = request.files["food_img"]
-        file_img = io.BytesIO(storage_img.stream.read())
-        media = MediaIoBaseUpload(file_img,mimetype="image/jpeg")
-        file_metadata = {
-            "name" : [str(food_object.inserted_id)],
-            "parents" : [food_img_id]
-        }
-        fields=service.files().create(
-            body = file_metadata,
-            media_body = media,
-            fields = 'id'
-        ).execute()
-        food_db.update_one({"_id":food_object.inserted_id},{"$set":{"img_google_id":fields["id"]}})
-        food_db.update_one({"_id":food_object.inserted_id},{"$set":{"img_link":"https://drive.google.com/thumbnail?id="+fields["id"]}})
-        flash("上傳成功!","info")   
-        return redirect(url_for("home"))       
-    else :
-        return render_template("food_upload.html")
+import os
+import base64
+import secrets
+from datetime import date, datetime
+from urllib.parse import urlsplit
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0")
+from bson import ObjectId
+from flask import Flask, abort, redirect, render_template, request
+from pymongo import MongoClient, ReturnDocument
+from pymongo.errors import PyMongoError
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024
+uri = os.getenv("MONGODB_URI")
+db = MongoClient(uri, serverSelectionTimeoutMS=5000)["management"]["food"] if uri else None
+
+
+@app.get("/uptime")
+def uptime():
+    return {"ok": True}
+
+
+@app.before_request
+def protect():
+    if request.endpoint in ("uptime", "static"):
+        return
+    auth = request.authorization
+    password = os.getenv("FOOD_PASSWORD", "")
+    if not password or not auth or auth.type != "basic" or auth.username != "food" or not secrets.compare_digest(
+        (auth.password or "").encode(), password.encode()
+    ):
+        return "請登入", 401, {"WWW-Authenticate": 'Basic realm="Pantry"'}
+    if request.method != "GET" and request.method != "HEAD":
+        origin = request.headers.get("Origin", "")
+        if request.path.startswith("/api/"):
+            if not request.is_json or origin:
+                abort(403)
+        elif urlsplit(origin).netloc != request.host or urlsplit(origin).scheme != request.scheme:
+            abort(403)
+    if db is None:
+        return unavailable()
+
+
+def unavailable(error=None):
+    message = "尚未連上資料庫，請確認 Render 的 MONGODB_URI 與 MongoDB 網路設定。"
+    if request.path.startswith("/api/"):
+        return {"error": message}, 503
+    return render_template("pantry.html", error=message), 503
+
+
+app.register_error_handler(PyMongoError, unavailable)
+
+
+@app.after_request
+def headers(response):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: https://drive.google.com https://*.googleusercontent.com; frame-ancestors 'none'; form-action 'self'"
+    return response
+
+
+def identity(value):
+    if not ObjectId.is_valid(value):
+        abort(404)
+    return {"_id": ObjectId(value)}
+
+
+def get_item(value):
+    return db.find_one(identity(value)) or abort(404)
+
+
+def fields(data):
+    if not isinstance(data, dict):
+        abort(400)
+    result = {}
+    for key, limit in (("name", 80), ("amount", 40), ("remarks", 500), ("exp_date", 10)):
+        value = data.get(key, "")
+        if not isinstance(value, str) or len(value) > limit:
+            abort(400)
+        result[key] = value.strip()
+        if not result[key] and key != "remarks":
+            abort(400)
+    try:
+        result["exp_date"] = date.fromisoformat(result["exp_date"]).isoformat()
+    except ValueError:
+        abort(400)
+    return result
+
+
+def save(data, item_id=None, photo=None):
+    values = fields(data)
+    if photo:
+        raw = photo.read()
+        mime = next((m for sig, m in [(b"\xff\xd8\xff", "jpeg"), (b"\x89PNG\r\n\x1a\n", "png")] if raw.startswith(sig)), None)
+        if not mime:
+            abort(400, "請上傳 JPEG 或 PNG")
+        values["img_link"] = f"data:image/{mime};base64," + base64.b64encode(raw).decode()
+    if item_id:
+        return db.find_one_and_update(identity(item_id), {"$set": values}, return_document=ReturnDocument.AFTER) or abort(404)
+    values["upload_date"] = today().isoformat()
+    db.insert_one(values)
+    return values
+
+
+def today():
+    from datetime import timezone, timedelta
+    return datetime.now(timezone(timedelta(hours=8))).date()
+
+
+def page_items(page, projection=None):
+    return list(db.find({}, projection).sort([("exp_date", 1), ("_id", 1)]).skip(page * 8).limit(9))
+
+
+@app.get("/")
+@app.get("/management/<int:page>")
+def inventory(page=0):
+    rows = page_items(page)
+    if page and not rows:
+        return redirect("/")
+    for row in rows[:8]:
+        try:
+            row["days"] = (date.fromisoformat(row["exp_date"]) - today()).days
+        except (ValueError, TypeError, KeyError):
+            row["days"] = None
+    return render_template("pantry.html", rows=rows[:8], page=page, more=len(rows)>8)
+
+
+@app.get("/edit/<item_id>")
+@app.get("/upload")
+def form(item_id=None):
+    return render_template("pantry.html", editing=True, item=get_item(item_id) if item_id else {})
+
+
+@app.post("/upload")
+@app.post("/update/<item_id>")
+def submit(item_id=None):
+    save(request.form.to_dict(), item_id, request.files.get("food_img"))
+    return redirect("/")
+
+
+@app.post("/delete/<item_id>")
+def remove(item_id):
+    db.delete_one(identity(item_id))
+    return redirect("/")
