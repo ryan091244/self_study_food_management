@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>授權 Gemini · 食光庫</title><link rel="stylesheet" href="/static/pantry.css">
+<main><form method="post">
+<small>食光庫 · GOOGLE GEMINI</small><h1>允許管理庫存？</h1>
+<p>授權後，Gemini 可以查看、新增、修改及刪除食物。刪除食物也會清除對應的 Cloudinary 照片。</p>
+<p>請只在你主動從 Gemini 發起連線時繼續。</p>
+<details><summary>Google 回呼網址</summary>{{ callback }}</details>
+{% if failed %}<p role="alert">密碼不正確，請重試。</p>{% endif %}
+<label>食光庫的網站密碼<input type="password" autocomplete="current-password" name="password" required></label>
+<button>同意並連接 Gemini</button> <a href="/">取消</a>
+</form></main></html>

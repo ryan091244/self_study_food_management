@@ -11,7 +11,10 @@ from flask import Flask, abort, redirect, render_template, request
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import PyMongoError
 
+from remote_mcp import remote
+
 app = Flask(__name__)
+app.register_blueprint(remote)
 app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024
 uri = os.getenv("MONGODB_URI")
 db = MongoClient(uri, serverSelectionTimeoutMS=5000)["management"]["food"] if uri else None
@@ -24,7 +27,7 @@ def uptime():
 
 @app.before_request
 def protect():
-    if request.endpoint in ("uptime", "static"):
+    if request.blueprint == "remote" or request.endpoint in ("uptime", "static"):
         return
     auth = request.authorization
     password = os.getenv("FOOD_PASSWORD_SHA256", "")
@@ -57,6 +60,9 @@ app.register_error_handler(PyMongoError, unavailable)
 def headers(response):
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: https://res.cloudinary.com https://drive.google.com https://*.googleusercontent.com; frame-ancestors 'none'; form-action 'self'"
+    if request.endpoint == "remote.authorize":
+        response.headers["Content-Security-Policy"] += " https://oauth-redirect.googleusercontent.com https://oauth-redirect-sandbox.googleusercontent.com https://oauth-redirect-test.googleusercontent.com"
+        response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
